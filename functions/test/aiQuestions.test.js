@@ -101,14 +101,29 @@ describe("validateAiQuestion", () => {
     assert.deepEqual(errorsFor({explanation: ""}), ["Explanation must be non-empty text"]);
     assert.deepEqual(errorsFor({explanation: null}), ["Explanation must be non-empty text"]);
     assert.deepEqual(
-        errorsFor({explanation: "Correct Answer: 1 " + "e".repeat(8000)}),
+        errorsFor({explanation: "Correct Answer: 1\n\n" + "e".repeat(8000)}),
         ["Explanation must be at most 8000 characters"],
     );
     assert.deepEqual(errorsFor({explanation: "Correct Answer: 2\n\nWrong number."}), [
-      "Explanation must start with \"Correct Answer: 1\"",
+      "Expected \"Correct Answer: 1\", a blank line and an explanation",
     ]);
-    assert.deepEqual(errorsFor({explanation: "The answer is 1."}), ["Explanation must start with \"Correct Answer: 1\""]);
-    assert.deepEqual(errorsFor({correctChoice: 2}), ["Explanation must start with \"Correct Answer: 3\""]);
+    assert.deepEqual(errorsFor({explanation: "The answer is 1."}), [
+      "Expected \"Correct Answer: 1\", a blank line and an explanation",
+    ]);
+    assert.deepEqual(errorsFor({correctChoice: 2}), ["Expected \"Correct Answer: 3\", a blank line and an explanation"]);
+  });
+
+  it("requires the full answer number, a blank line and a nonempty explanation", () => {
+    for (const explanation of [
+      "Correct Answer: 10\n\nBody", "Correct Answer: 1", "Correct Answer: 1\nBody", "Correct Answer: 1\n\n  ",
+    ]) {
+      assert.equal(errorsFor({explanation}).length, 1);
+    }
+    assert.deepEqual(errorsFor({explanation: "Correct Answer: 1 extra\n\nBody"}), [
+      "Expected \"Correct Answer: 1\", a blank line and an explanation",
+    ]);
+    const explanation = validCandidate.explanation.replace(/\n/g, "\r\n");
+    assert.equal(validateAiQuestion({...validCandidate, explanation}).valid, true);
   });
 
   it("reports every problem at once", () => {

@@ -10,18 +10,18 @@
 - **`questionsAiPending` and `flashcardsAiPending` are disposable review queues.** Losing them costs a regeneration, nothing more.
 - **AI questions and flashcards never go into `questions` or `flashcards`.** The nightly human imports replace whole chapters of `questions` and all of `flashcards`, so anything else in those collections would be wiped.
 - **The human questions repo stays read-only everywhere.** Only the new AI repo gets a write token.
-- **The generator can only write to its own database.** It runs as its own service account, which can write the `ai` database and only read `(default)`. A bug in the generator can't change user data, subscriptions or live questions and flashcards.
+- **The generator can only write to its own database.** It runs as its own service account, which can write the `ai-review` database and only read `(default)`. A bug in the generator can't change user data, subscriptions or live questions and flashcards.
 
 ## Where things live
 
-There is **one Firebase project**, the existing `real-estate-quest`. There is no separate AI project; the generator, the app, and every collection below live in it. The project has two Firestore databases: `(default)`, which exists today, and a new `ai` one.
+There is **one Firebase project**, the existing `real-estate-quest`. There is no separate AI project; the generator, the app, and every collection below live in it. The project has two Firestore databases: `(default)`, which exists today, and a new `ai-review` one.
 
 | | What | Notes |
 |---|---|---|
 | Firebase project | `real-estate-quest` | The only one. Runs the app, all functions, and both Firestore databases. |
 | Functions | `default` codebase from the `real-estate-quest` repo<br>`ai-gen` codebase from the `real-estate-quest-ai-gen` repo | Two repos deploy into the same project. Deploying one never touches the other's functions. |
 | Firestore `(default)` | Everything that exists today (`members`, `questions`, `flashcards`, `study_activity_logs`, ...), plus `questionsAi` and `flashcardsAi` (live AI content), `metadata/aiContent` (`generationEnabled`, `servingEnabled`, `questionsPerRun`, `flashcardsPerRun`), `metadata/content` (`contentVersion`), `metadata/questionsAi` and `metadata/flashcardsAi` (AI file hashes), `locks/*` (per-chapter locks) | User data lives here. Point-in-time recovery plus the existing weekly backups. |
-| Firestore `ai` (new) | `questionsAiPending` and `flashcardsAiPending` (review queues), `generationRuns` (one doc per run, with its content type and any error), `locks/generation` | Everything the generator writes, and nothing else. Disposable, so no point-in-time recovery or backups. |
+| Firestore `ai-review` (new) | `questionsAiPending` and `flashcardsAiPending` (review queues), `generationRuns` (one doc per run, with its content type and any error), `locks/generation` | Everything the generator writes, and nothing else. Disposable, so no point-in-time recovery or backups. |
 | Service accounts | `ai-gen` (new) runs the `ai-gen` functions<br>The app's functions keep the default one | See Access below. |
 | GitHub | `real-estate-quest-questions` (existing, human)<br>`real-estate-quest-ai-questions` (new, AI) | Both private. The source of truth for anything students see. The AI repo holds `questions/<chapter>.json` and `flashcards/<chapter>.json`. Each entry has the human files' fields in the same order, then `aiGenerated: true` and its AI id. Questions: `chapter`, `questionNumber`, `question`, `choices`, `correctChoice`, `premium`, `explanation`, `aiGenerated`, `aiQuestionId`. Flashcards (the human ones are a single `flashcards.js`): `documentID`, `cardNumber`, `front`, `back`, `chapter`, `tags`, `premium`, `difficulty`, `aiGenerated`, `aiFlashcardId`. |
 | External | Claude API | Called only by the generator. |
@@ -30,12 +30,12 @@ There is **one Firebase project**, the existing `real-estate-quest`. There is no
 
 Firestore can't limit server code to certain collections. Security rules work per collection, but they only apply to web and mobile clients; the Admin SDK that Cloud Functions use skips them. IAM does apply to functions, but the smallest thing it can scope to is a whole database. So everything the generator writes goes in its own database, and IAM keeps it there.
 
-| Service account | `(default)` | `ai` |
+| Service account | `(default)` | `ai-review` |
 |---|---|---|
 | `ai-gen` (the generator) | read only (`roles/datastore.viewer`) | read and write (`roles/datastore.user`) |
 | Default (the app's functions) | read and write | read and write |
 
-- **Each `ai-gen` grant has an IAM condition naming its database,** such as `resource.name == "projects/real-estate-quest/databases/ai"`. A grant without a condition covers every database in the project, which is why the app's functions can already reach both.
+- **Each `ai-gen` grant has an IAM condition naming its database,** such as `resource.name == "projects/real-estate-quest/databases/ai-review"`. A grant without a condition covers every database in the project, which is why the app's functions can already reach both.
 - **`ai-gen` also gets the Anthropic key secret, and nothing else.** No GitHub tokens, no Stripe keys.
 - **The generator can still read user data in `(default)`.** It can't change or delete it.
 - **No keys are involved.** Both databases are in one project, so access is plain IAM.
@@ -49,7 +49,7 @@ flowchart LR
   end
 
   subgraph REV["Step 2: Review"]
-    QP[("questionsAiPending<br/>flashcardsAiPending<br/>(ai database)")] --> ADM["Admin AI Content tab<br/>approve or reject"]
+    QP[("questionsAiPending<br/>flashcardsAiPending<br/>(ai-review database)")] --> ADM["Admin AI Content tab<br/>approve or reject"]
   end
 
   subgraph SOT["Step 3: GitHub"]
@@ -113,7 +113,7 @@ sequenceDiagram
   actor A as Admin
   participant UI as Admin page (AI Content tab)
   participant FN as Admin functions
-  participant AI as Firestore (ai)
+  participant AI as Firestore (ai-review)
   participant F as Firestore (default)
   participant GH as GitHub API<br/>(AI repo)
 
@@ -224,12 +224,12 @@ The browser caches each chapter's questions and flashcards for 24 hours (`STALE_
 - [x] New secrets: `AI_QUESTIONS_GITHUB_TOKEN`, a fine-grained GitHub token with contents read/write on the AI repo only, and `AI_QUESTIONS_GITHUB_REPO`, the AI repo's name (its owner is the existing `GITHUB_USERNAME`). The AI repo's files are `questions/<chapter>.json` and `flashcards/<chapter>.json`. The existing `GITHUB_TOKEN` stays read-only.
 - [ ] Create the AI repo and its token on GitHub, then set both secrets with `firebase functions:secrets:set` before the first deploy.
 - [x] Admin-only callables, checking the `isAdmin` claim like the existing admin functions: `getAiReviewQueue`, `approveAiQuestion`, `approveAiFlashcard`, `rejectAiQuestion`, `rejectAiFlashcard`, `updateAiSettings` (the `generationEnabled` and `servingEnabled` switches, and `questionsPerRun` and `flashcardsPerRun`, the items per weekly run). Approval holds the chapter lock, skips the commit if the AI id is already in the file, and checks every entry of the new file before committing. Changing `servingEnabled` bumps `contentVersion`.
-- [x] A second Firestore client for the `ai` database (`getFirestore(admin.app(), "ai")`), used for `questionsAiPending`, `flashcardsAiPending` and `generationRuns`. The app's functions already have access to both databases. `getAiReviewQueue` returns both queues with their chapters' splits, and the last 10 `generationRuns`.
+- [x] A second Firestore client for the `ai-review` database (`getFirestore(admin.app(), "ai-review")`), used for `questionsAiPending`, `flashcardsAiPending` and `generationRuns`. The app's functions already have access to both databases. `getAiReviewQueue` returns both queues with their chapters' splits, and the last 10 `generationRuns`.
 - [x] `getContentStatus` callable returning `contentVersion` and `aiContentServed`.
 - [x] `getQuestionsByChapter`, `getFlashCardsByChapter` and `preloadContent`: accept `contentSource` (`mixed`, `human` or `ai`), honour it only for pro users (free users always get mixed), check `metadata/aiContent.servingEnabled`, merge, and return `aiGenerated` with `aiQuestionId` or `aiFlashcardId` on AI items, plus the `contentSource` they applied.
 - [x] `logStudyActivity`: accept and store `aiGenerated` (boolean) and `aiQuestionId` on question events or `aiFlashcardId` on flashcard events (string, up to 64 characters). Its sanitizer keeps only a fixed list of fields, so anything new from the frontend has to be added there or it's silently dropped.
 - [x] No new indexes: the new queries use only equality filters or a single-field order and sort in memory, so `questionsAi`, `flashcardsAi`, the review queues and `generationRuns` need no composite indexes.
-- [ ] Make sure the `(default)` rules deny direct client access to `questionsAi`, `flashcardsAi` and `locks`; everything goes through functions. Those rules aren't in this repo, so check them in the Firebase console. The `ai` database has its own deny-all rules, deployed from the ai-gen repo.
+- [ ] Make sure the `(default)` rules deny direct client access to `questionsAi`, `flashcardsAi` and `locks`; everything goes through functions. Those rules aren't in this repo, so check them in the Firebase console. The `ai-review` database has its own deny-all rules, deployed from the ai-gen repo.
 
 **Frontend**
 
@@ -248,8 +248,8 @@ The browser caches each chapter's questions and flashcards for 24 hours (`STALE_
 - **Volume:** 1–2 questions and 1–2 flashcards a week to start, likely 5–10 of each later. One chapter per week, using all of that chapter's questions or flashcards as context.
 - **Rejected items:** kept, so the generator keeps avoiding those topics and terms. Even at 5–10 a week, each chapter comes up about 2–3 times a year in the 20-week rotation, so it gains at most about 25 AI questions and 25 AI flashcards a year, so the context stays small. Revisit if it grows.
 - **Notifications:** none. New questions and flashcards just appear in the review queue on the admin page.
-- **Generator access:** its own `ai` database and service account inside this project, not a separate project. It can write only to `ai` and only read `(default)`.
-- **Backups:** point-in-time recovery on `(default)` alongside the weekly backups. The `ai` database needs neither.
+- **Generator access:** its own `ai-review` database and service account inside this project, not a separate project. It can write only to `ai-review` and only read `(default)`.
+- **Backups:** point-in-time recovery on `(default)` alongside the weekly backups. The `ai-review` database needs neither.
 
 ## Deviations from the plan
 

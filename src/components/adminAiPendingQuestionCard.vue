@@ -24,7 +24,7 @@
     </v-radio-group>
     <v-textarea v-model="draft.explanation" label="Explanation" rows="3" auto-grow density="compact" class="mt-4"></v-textarea>
     <v-alert v-if="!explanationMatchesCorrectChoice" type="warning" variant="tonal" density="compact" class="mb-4">
-      The explanation should start with "{{ expectedExplanationStart }}".
+      Start with "{{ expectedExplanationStart }}", then a blank line and an explanation.
     </v-alert>
   </AdminAiPendingReviewCard>
 </template>
@@ -58,7 +58,9 @@ const draft = reactive({
 
 // Same rule as the server's validation, which trims the explanation first
 const expectedExplanationStart = computed(() => `Correct Answer: ${draft.correctChoice + 1}`);
-const explanationMatchesCorrectChoice = computed(() => draft.explanation.trim().startsWith(expectedExplanationStart.value));
+const explanationMatchesCorrectChoice = computed(() =>
+  draft.explanation.trim().replace(/\r\n/g, '\n').startsWith(expectedExplanationStart.value + '\n\n'),
+);
 
 function approve({ premium }) {
   return adminStore.approveAiQuestion({

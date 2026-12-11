@@ -54,7 +54,7 @@ export function validateAiQuestion(candidate) {
     errors.push(`Correct choice must be an integer from 0 to ${AI_QUESTION_CHOICE_COUNT - 1}`);
   }
 
-  const explanation = typeof candidate?.explanation === "string" ? candidate.explanation.trim() : "";
+  const explanation = typeof candidate?.explanation === "string" ? candidate.explanation.trim().replace(/\r\n/g, "\n") : "";
   if (explanation === "") {
     errors.push("Explanation must be non-empty text");
   } else {
@@ -62,8 +62,8 @@ export function validateAiQuestion(candidate) {
       errors.push(`Explanation must be at most ${MAX_EXPLANATION_LENGTH} characters`);
     }
     const expectedExplanationStart = `Correct Answer: ${correctChoice + 1}`;
-    if (correctChoiceIsValid && !explanation.startsWith(expectedExplanationStart)) {
-      errors.push(`Explanation must start with "${expectedExplanationStart}"`);
+    if (correctChoiceIsValid && !explanation.startsWith(expectedExplanationStart + "\n\n")) {
+      errors.push(`Expected "${expectedExplanationStart}", a blank line and an explanation`);
     }
   }
 

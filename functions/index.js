@@ -90,7 +90,7 @@ class SimpleRateLimiter {
 admin.initializeApp();
 const db = admin.firestore();
 // The AI generator's own database: questionsAiPending and flashcardsAiPending (the review queues) and generationRuns.
-const aiDb = getFirestore(admin.app(), "ai");
+const aiDb = getFirestore(admin.app(), "ai-review");
 
 const unauthLimiter = new SimpleRateLimiter("unauth_rate_limiter", 40, 60, db);
 const authLimiter = new SimpleRateLimiter("user_rate_limiter", 40, 60, db);
